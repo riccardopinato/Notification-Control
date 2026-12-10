@@ -19,3 +19,7 @@ PDF checklist 09/12/2026 sections 1–12. Snapshot 3a38648f730fff591a85e48b5f475
 - [ ] Device QA, install da Play, revisori e supporto post-release; autorizzazione esplicita dell'owner prima del rilascio.
 
 Flag provvisori: {"accounts":true,"ads":false,"in_app_purchases":true,"cloud_sync":false,"foreground_service":false,"sensitive_permissions":true}. Link legali null; nessun PASS.
+
+## P2 — matrice dei flussi sensibili (10/12/2026)
+
+Aggiunto `release-kit/DATA_SAFETY_SOURCE_MATRIX.md`: inventario source-only di notifiche di terzi, Room Vault, media WhatsApp/SAF, backup, Google ID e Play Billing, con permissions e prove mancanti per ogni flusso. Il manifest punta al documento ma il gate Data Safety resta **NOT_VERIFIED**; il testo non è una informativa legale o un'esportazione della Console e non implica assenza di raccolta dati esterna.
