@@ -23,3 +23,14 @@ Flag provvisori: {"accounts":true,"ads":false,"in_app_purchases":true,"cloud_syn
 ## P2 — matrice dei flussi sensibili (10/12/2026)
 
 Aggiunto `release-kit/DATA_SAFETY_SOURCE_MATRIX.md`: inventario source-only di notifiche di terzi, Room Vault, media WhatsApp/SAF, backup, Google ID e Play Billing, con permissions e prove mancanti per ogni flusso. Il manifest punta al documento ma il gate Data Safety resta **NOT_VERIFIED**; il testo non è una informativa legale o un'esportazione della Console e non implica assenza di raccolta dati esterna.
+
+## Custodia artefatti e identità commerciale
+
+Certified QA è **sempre unsigned**: non ricostruisce keystore, verifica gli
+output di release come non firmati e conserva pubblicamente solo evidenze e
+report, non APK/AAB. Le vecchie prove ottenute con firma upload valgono solo
+per il proprio RC immutabile. Non rieseguire workflow su commit storici per
+questo intervento. Il workflow commerciale esistente resta manuale e fuori
+autorizzazione: prima di un suo futuro dispatch verificare separatamente
+autorizzazione, custodia privata dell'AAB e controllo degli artifact. Non
+considerare privato un archivio su questo repository pubblico.
