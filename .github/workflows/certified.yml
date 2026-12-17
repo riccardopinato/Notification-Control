@@ -19,10 +19,6 @@ jobs:
     env:
       GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID || vars.GOOGLE_WEB_CLIENT_ID || '72691779013-hci9cr313a5ado5skdghs6h7a5pg84md.apps.googleusercontent.com' }}
       RC_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      EXPECTED_UPLOAD_CERT_SHA256: ${{ secrets.EXPECTED_UPLOAD_CERT_SHA256 || vars.EXPECTED_UPLOAD_CERT_SHA256 }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -60,20 +56,6 @@ jobs:
       - name: Verify canonical RC identity
         run: python3 scripts/verify_rc_identity.py --output certified-evidence/RC_IDENTITY.txt
 
-      - name: Prepare Android signing when credentials exist
-        shell: bash
-        env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          set -euo pipefail
-          if [[ -n "${KEYSTORE_BASE64:-}" && -n "${SIGNING_STORE_PASSWORD:-}" && -n "${SIGNING_KEY_ALIAS:-}" && -n "${SIGNING_KEY_PASSWORD:-}" ]]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/app/release.keystore"
-            echo "SIGNING_STORE_FILE=$GITHUB_WORKSPACE/app/release.keystore" >> "$GITHUB_ENV"
-            echo "CERTIFIED_SIGNING_CONFIGURED=true" >> "$GITHUB_ENV"
-          else
-            echo "CERTIFIED_SIGNING_CONFIGURED=false" >> "$GITHUB_ENV"
-          fi
-
       - name: Step 27C static Play/release readiness
         run: |
           python3 scripts/verify_play_release_readiness.py \
@@ -85,7 +67,7 @@ jobs:
       - name: Release lint
         run: gradle :app:lintRelease --stacktrace --no-daemon
 
-      - name: Build release APK and AAB
+      - name: Build unsigned release APK and AAB for validation
         run: gradle :app:assembleRelease :app:bundleRelease --stacktrace --no-daemon
 
       - name: Verify built release identity and provenance
@@ -109,52 +91,10 @@ jobs:
           publishable="false"
           cert_sha256="NOT_AVAILABLE"
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          apksigner=""
-          if [[ -n "$sdk_root" && -d "$sdk_root/build-tools" ]]; then
-            apksigner="$(find "$sdk_root/build-tools" -type f -name apksigner | sort -V | tail -n 1 || true)"
-          fi
-
-          if [[ "${CERTIFIED_SIGNING_CONFIGURED:-false}" == "true" ]]; then
-            [[ -n "$apksigner" ]] || {
-              echo "apksigner not available for configured release signing." >&2
-              exit 1
-            }
-            "$apksigner" verify "$apk"
-            aab_verify_output="$(jarsigner -verify -verbose -certs "$aab" 2>&1)" || {
-              printf '%s\n' "$aab_verify_output" >&2
-              echo "AAB signature verification failed." >&2
-              exit 1
-            }
-            if grep -Fqi "jar is unsigned" <<<"$aab_verify_output" || \
-               ! grep -Fqi "jar verified" <<<"$aab_verify_output"; then
-              printf '%s\n' "$aab_verify_output" >&2
-              echo "AAB is not verifiably signed." >&2
-              exit 1
-            fi
-            cert_info="$("$apksigner" verify --print-certs "$apk" 2>/dev/null)"
-            cert_sha256="$(printf '%s\n' "$cert_info" \
-              | grep -i 'certificate SHA-256 digest:' \
-              | head -n 1 \
-              | sed -E 's/^.*certificate SHA-256 digest:[[:space:]]*//I')"
-            [[ -n "$cert_sha256" ]] || {
-              echo "Unable to resolve release certificate SHA-256." >&2
-              exit 1
-            }
-
-            signing_status="SIGNED"
-            signing_lane="PRODUCTION"
-
-            if [[ -n "${EXPECTED_UPLOAD_CERT_SHA256:-}" ]]; then
-              actual_norm="$(printf '%s' "$cert_sha256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-              expected_norm="$(printf '%s' "$EXPECTED_UPLOAD_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-              [[ "$actual_norm" == "$expected_norm" ]] || {
-                echo "Certified signing certificate mismatch." >&2
-                exit 1
-              }
-              signing_identity_match="VERIFIED"
-              publishable="true"
-            fi
-          fi
+          [[ -n "$sdk_root" && -d "$sdk_root/build-tools" ]]
+          apksigner="$(find "$sdk_root/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          [[ -x "$apksigner" ]]
+          python3 scripts/verify_unsigned_qa_outputs.py "$apk" "$aab" "$apksigner"
 
           {
             echo "RELEASE_BINARY_STATUS=$signing_status"
@@ -365,10 +305,6 @@ jobs:
           elif [[ -f app/build/reports/lint-results-release.html ]]; then
             cp app/build/reports/lint-results-release.html certified-evidence/
           fi
-          find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -exec cp {} certified-evidence/ \;
-          find app/build/outputs/bundle/release -maxdepth 1 -type f -name '*.aab' -exec cp {} certified-evidence/ \;
-          find app/build/outputs/apk/perfTest -maxdepth 1 -type f -name '*.apk' -exec cp {} certified-evidence/ \;
-          find app/build/outputs/apk/qaPremium -maxdepth 1 -type f -name '*.apk' -exec cp {} certified-evidence/ \;
           if [[ -f app/build/outputs/mapping/release/mapping.txt ]]; then
             cp app/build/outputs/mapping/release/mapping.txt certified-evidence/mapping.txt
           fi
@@ -407,14 +343,16 @@ jobs:
             -print0 | sort -z | xargs -0 sha256sum > certified-evidence/SHA256SUMS.txt
           du -ah certified-evidence | sort -h > certified-evidence/SIZES.txt
 
-      - name: Upload Certified Evidence Bundle
+      - name: Keep public evidence free of APK/AAB files
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -z "$(find certified-evidence -type f \( -iname '*.apk' -o -iname '*.aab' -o -iname '*.keystore' -o -iname '*.jks' \) -print -quit)" ]]
+
+      - name: Upload Certified Evidence Bundle (metadata and test reports only)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ${{ steps.rc.outputs.id }}-certified-evidence
           path: certified-evidence/
           if-no-files-found: error
 
-      - name: Remove temporary keystore
-        if: always()
-        shell: bash
-        run: rm -f app/release.keystore
